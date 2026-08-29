@@ -1,0 +1,94 @@
+---
+# CMPE 272 - HW1
+# One playbook, two plays: deploy and un-deploy.
+# Target OS: Amazon Linux (2023 or 2), user ec2-user.
+#
+#   ansible-playbook site.yml --tags deploy
+#   ansible-playbook site.yml --tags undeploy
+#
+# ALWAYS pass --tags. Running the file with no tags runs BOTH plays,
+# which deploys and then immediately removes the web server.
+
+- name: Deploy web server on port 8080
+  hosts: webservers
+  become: yes
+  tags: deploy
+
+  handlers:
+    - name: restart nginx
+      service:
+        name: nginx
+        state: restarted
+
+  tasks:
+    - name: Install nginx
+      package:
+        name: nginx
+        state: present
+
+    - name: Create the web root directory
+      file:
+        path: /usr/share/nginx/sjsu
+        state: directory
+        mode: '0755'
+
+    - name: Create index.html from template
+      template:
+        src: templates/index.html.j2
+        dest: /usr/share/nginx/sjsu/index.html
+        mode: '0644'
+      notify: restart nginx
+
+    - name: Create the nginx site config (port 8080)
+      template:
+        src: templates/sjsu.conf.j2
+        dest: /etc/nginx/conf.d/sjsu.conf
+        mode: '0644'
+      notify: restart nginx
+
+    - name: Make sure nginx is running and starts at boot
+      service:
+        name: nginx
+        state: started
+        enabled: yes
+
+    # Run any pending handlers now, so the check below tests the new config.
+    - name: Apply pending restarts before verifying
+      meta: flush_handlers
+
+    - name: Verify the page is served on port 8080
+      uri:
+        url: http://localhost:8080
+        return_content: yes
+      register: page
+
+    - name: Show what the web server returned
+      debug:
+        msg: "{{ page.content | trim }}"
+
+- name: Un-deploy web server
+  hosts: webservers
+  become: yes
+  tags: undeploy
+
+  tasks:
+    - name: Stop nginx
+      service:
+        name: nginx
+        state: stopped
+      failed_when: false
+
+    - name: Remove the site config
+      file:
+        path: /etc/nginx/conf.d/sjsu.conf
+        state: absent
+
+    - name: Remove the web root directory
+      file:
+        path: /usr/share/nginx/sjsu
+        state: absent
+
+    - name: Uninstall nginx
+      package:
+        name: nginx
+        state: absent
